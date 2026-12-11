@@ -1,0 +1,45 @@
+# Predefined health rules for Spark runs.
+# Copy this file, edit it, and pass it with `--rules my_rules.yaml`.
+
+# How many previous runs of the same app form the baseline (median is used).
+baseline_runs: 5
+
+# Run-over-run regression checks. A metric "regresses" when it moves in the
+# bad direction by more than warn_pct / crit_pct relative to the baseline median.
+# `better: lower` means a decrease is an improvement.
+regression:
+  duration_ms:               {better: lower,  warn_pct: 20, crit_pct: 50}
+  executor_run_time_ms:      {better: lower,  warn_pct: 25, crit_pct: 60}
+  jvm_gc_time_ms:            {better: lower,  warn_pct: 50, crit_pct: 100}
+  gc_ratio:                  {better: lower,  warn_pct: 50, crit_pct: 100}
+  shuffle_read_bytes:        {better: lower,  warn_pct: 30, crit_pct: 100}
+  shuffle_write_bytes:       {better: lower,  warn_pct: 30, crit_pct: 100}
+  disk_bytes_spilled:        {better: lower,  warn_pct: 50, crit_pct: 200}
+  memory_bytes_spilled:      {better: lower,  warn_pct: 50, crit_pct: 200}
+  input_bytes:               {better: lower,  warn_pct: 50, crit_pct: 150}
+  tasks_total:               {better: lower,  warn_pct: 50, crit_pct: 200}
+  max_stage_skew_ratio:      {better: lower,  warn_pct: 50, crit_pct: 150}
+  cpu_efficiency:            {better: higher, warn_pct: 15, crit_pct: 30}
+
+# Absolute thresholds checked on every run, regardless of history.
+thresholds:
+  - {id: failed_jobs,      metric: jobs_failed,              op: ">", warn: 0}
+  - {id: failed_stages,    metric: stages_failed,            op: ">", warn: 0}
+  - {id: task_failures,    metric: task_failure_rate,        op: ">", warn: 0.01, crit: 0.05}
+  - {id: high_gc,          metric: gc_ratio,                 op: ">", warn: 0.10, crit: 0.20}
+  - {id: disk_spill,       metric: disk_bytes_spilled,       op: ">", warn: 0, crit: 10737418240}  # >10 GiB
+  - {id: low_cpu_eff,      metric: cpu_efficiency,           op: "<", warn: 0.5, crit: 0.3}
+  - {id: shuffle_wait,     metric: shuffle_fetch_wait_ratio, op: ">", warn: 0.10, crit: 0.25}
+  - {id: executor_churn,   metric: executors_removed,        op: ">", warn: 5}
+
+# Per-stage checks. A stage is only judged when it has enough tasks/time to matter.
+stage_rules:
+  min_tasks: 10
+  min_stage_duration_ms: 30000
+  skew_ratio: {warn: 4, crit: 10}        # max task time / median task time
+  disk_spill_bytes: {warn: 1073741824}   # 1 GiB in a single stage
+
+# Optional per-app SLAs, keyed by Spark app name.
+apps: {}
+#  daily_sales_etl:
+#    sla_duration_ms: 1800000   # 30 min
