@@ -4,12 +4,28 @@ An agentic monitor for recurring Spark jobs. It reads Spark **event logs**, reco
 every run in a local history, compares each new run with previous runs and with predefined rules,
 and uses **Claude** to explain what changed and suggest concrete improvements.
 
+The analysis runs as a **LangGraph** agent:
+
 ```
-event logs ──► parser ──► SQLite history ──► rules + baseline comparison ──► Claude agent ──► report.md
- (spark.eventLog.dir)        (sparkhealth.db)     (default_rules.yaml)          (tools over the history)
-                                  │
-                                  └──► metrics.jsonl  (one JSON line of key metrics per run)
+                    ┌──────────── no_llm ────────────► rule_report ─┐
+START ─► analyze ───┤                                               ├─► END
+                    └─► agent ◄──► tools                            │
+                          └────────► finalize ──────────────────────┘
 ```
+
+- **analyze**: deterministic checks: predefined rules, comparison with the median of previous runs,
+  Spark config diff and per-stage changes vs the previous run.
+- **agent**: Claude (`claude-opus-5-5` via `langchain-anthropic`, adaptive thinking) gets that report
+  and decides which tools to call and when it has enough to conclude: drill into specific stages,
+  pull more run history, compare stages with a chosen earlier run, diff config, or re-run the rules
+  on an earlier run to tell a new issue from a recurring one.
+- **tools**: LangGraph `ToolNode` over the SQLite history (`get_top_stages`, `get_stage_details`,
+  `get_run_history`, `compare_stages_with_run`, `get_spark_config`, `check_rules_on_run`, `get_run_summary`).
+- **finalize**: the agent's final message becomes the report; if Claude declines, the rule-based
+  report is used instead.
+
+Event logs are parsed into the history store first, and every run's key metrics are appended to
+`metrics.jsonl`.
 
 ## What it measures
 
@@ -26,10 +42,9 @@ Per stage: duration, task-time median / p95 / max and **skew ratio** (max / medi
    (default 5), with warn/critical % thresholds and a better-is-lower/higher direction.
 3. **What changed**: Spark config diff and largest per-stage duration changes vs the previous run
    (stages matched by name).
-4. **Claude agent** (`claude-opus-5-5`): gets the rule-based report, then calls tools to inspect
-   top stages, run history trends, stage-by-stage comparisons with any earlier run, and config
-   diffs, and writes a report with a verdict, what changed, issues with root causes, and prioritised
-   recommendations (exact settings or code changes, and how to verify them).
+4. **Claude agent** (LangGraph, see above): investigates with tools and writes a report with a
+   verdict, what changed, issues with root causes, and prioritised recommendations (exact settings
+   or code changes, and how to verify them).
 
 `--no-llm` produces the rule-based report with canned suggestions and needs no API key.
 
@@ -84,4 +99,5 @@ pytest
 python examples/generate_sample_logs.py examples/eventlogs   # regenerate sample logs
 ```
 
-The agent test runs the full tool-use loop against a mocked Messages API, so tests need no key.
+The agent tests run the full LangGraph loop with a real `ChatAnthropic` whose HTTP calls go to a
+mocked Messages API, so tests need no key. Extend the graph in `src/sparkhealth/graph.py`.

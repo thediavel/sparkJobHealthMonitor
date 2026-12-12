@@ -9,9 +9,8 @@ import sys
 import time
 from pathlib import Path
 
-from .analysis import analyze_run, load_rules
+from .analysis import load_rules
 from .parser import UnsupportedCodecError, find_event_logs, parse_event_log
-from .report import render_markdown
 from .store import RunStore
 
 log = logging.getLogger("sparkhealth")
@@ -53,14 +52,12 @@ def ingest(store: RunStore, paths: list[str], metrics_log: Path) -> list[str]:
 
 
 def analyze(store: RunStore, app_id: str, args) -> str:
-    rules = load_rules(args.rules)
-    analysis = analyze_run(store, app_id, rules)
-    if args.no_llm:
-        report, mode = render_markdown(analysis), "rules"
-    else:
-        from .agent import run_agent
+    from .graph import review_run
 
-        report, mode = run_agent(store, analysis, model=args.model, effort=args.effort), "agent"
+    rules = load_rules(args.rules)
+    report, mode, analysis = review_run(
+        store, app_id, rules, use_llm=not args.no_llm, model=args.model, effort=args.effort
+    )
     store.save_report(app_id, mode, report)
     log_metrics(Path(args.metrics_log), analysis.summary, analysis.health)
 
