@@ -1,8 +1,24 @@
 """Generate synthetic Spark event logs for trying sparkhealth out.
 
-Writes four runs of a `daily_sales_etl` app. Runs 1-3 are healthy; in run 4
+Writes five runs of a `daily_sales_etl` app. Runs 1-3 are healthy; in run 4
 spark.sql.shuffle.partitions was cut from 400 to 50 and one join key became
-hot, so the join stage spills, skews and spends more time in GC.
+hot, so the join stage spills, skews and spends more time in GC. Run 5 is
+still running.
+
+The runs use the layouts Spark itself writes:
+
+  application_..._0001            single plain file
+  application_..._0002.gz         single compressed file
+  eventlog_v2_application_..._0003/   rolling log (spark.eventLog.rolling.enabled=true):
+      events_1_application_..._0003     one run split into 3 parts,
+      events_2_application_..._0003     read in numeric order and stitched
+      events_3_application_..._0003     back together
+      appstatus_application_..._0003    marker: the run has finished
+  application_..._0004            single plain file (the regressed run)
+  eventlog_v2_application_..._0005/   rolling log of a run that is still going:
+      events_1_application_..._0005
+      events_2_application_..._0005
+      appstatus_application_..._0005.inprogress   -> skipped until it finishes
 
     python examples/generate_sample_logs.py examples/eventlogs
 """
@@ -113,20 +129,35 @@ def make_run(run_no: int, regressed: bool, rng: random.Random) -> list[dict]:
     return ev
 
 
+def write_rolling(out: Path, app_id: str, events: list[dict], parts: int, finished: bool) -> None:
+    """Write one run the way Spark's rolling event log writer does: a directory of numbered parts."""
+    d = out / f"eventlog_v2_{app_id}"
+    d.mkdir(exist_ok=True)
+    size = -(-len(events) // parts)  # ceil
+    for i in range(parts):
+        chunk = events[i * size:(i + 1) * size]
+        (d / f"events_{i + 1}_{app_id}").write_text("\n".join(json.dumps(e) for e in chunk) + "\n")
+    (d / f"appstatus_{app_id}{'' if finished else '.inprogress'}").write_text("")
+
+
 def main(out_dir: str) -> None:
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     rng = random.Random(7)
-    for n in range(1, 5):
+    for n in range(1, 6):
         events = make_run(n, regressed=(n == 4), rng=rng)
         name = f"application_1765000000000_{n:04d}"
         payload = "\n".join(json.dumps(e) for e in events) + "\n"
-        if n == 2:  # show compressed logs work too
+        if n == 2:  # single compressed file
             with gzip.open(out / f"{name}.gz", "wt") as fh:
                 fh.write(payload)
+        elif n == 3:  # one finished run split across 3 files
+            write_rolling(out, name, events, parts=3, finished=True)
+        elif n == 5:  # still running: only the first part of its events exist so far
+            write_rolling(out, name, events[: len(events) // 2], parts=2, finished=False)
         else:
             (out / name).write_text(payload)
-    print(f"Wrote 4 event logs to {out}")
+    print(f"Wrote 5 event logs to {out}")
 
 
 if __name__ == "__main__":

@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 
 from .analysis import load_rules
-from .parser import UnsupportedCodecError, find_event_logs, parse_event_log
+from .parser import UnsupportedCodecError, find_event_logs, is_in_progress, parse_event_log
 from .store import RunStore
 
 log = logging.getLogger("sparkhealth")
@@ -28,8 +28,8 @@ def ingest(store: RunStore, paths: list[str], metrics_log: Path) -> list[str]:
     new_ids: list[str] = []
     for root in paths:
         for logfile in find_event_logs(root):
-            if logfile.name.endswith(".inprogress"):
-                log.info("skip in-progress log %s", logfile)
+            if is_in_progress(logfile):
+                log.info("skip %s: the run is still writing its event log", logfile)
                 continue
             if store.has_source(str(logfile)):
                 continue

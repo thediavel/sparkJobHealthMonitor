@@ -3,7 +3,8 @@
 Supports:
   * plain, ``.gz`` and ``.zstd``/``.zst`` single-file event logs
   * rolling event log directories (``eventlog_v2_<appId>/events_<n>_<appId>[.codec]``)
-  * in-progress logs (``.inprogress`` suffix) - parsed as far as they go
+  * in-progress logs (``.inprogress`` suffix or ``appstatus_*.inprogress`` marker) -
+    parsed as far as they go; see :func:`is_in_progress` (the CLI skips them)
 """
 
 from __future__ import annotations
@@ -48,7 +49,7 @@ class UnsupportedCodecError(RuntimeError):
 
 
 def _open_event_file(path: Path) -> IO[str]:
-    name = path.name.removesuffix(".inprogress")
+    name = path.name.removesuffix(".inprogress").removesuffix(".compact")
     if name.endswith(".gz"):
         return io.TextIOWrapper(gzip.open(path, "rb"), encoding="utf-8", errors="replace")
     if name.endswith((".zstd", ".zst")):
@@ -66,6 +67,18 @@ def _open_event_file(path: Path) -> IO[str]:
             "Set spark.eventLog.compression.codec=zstd (or disable compression) for monitored jobs."
         )
     return open(path, "r", encoding="utf-8", errors="replace")
+
+
+def is_in_progress(path: str | Path) -> bool:
+    """True while Spark is still writing the log.
+
+    Single files carry an ``.inprogress`` suffix; rolling log directories hold an
+    ``appstatus_<appId>.inprogress`` marker that Spark renames when the app ends.
+    """
+    path = Path(path)
+    if path.is_dir():
+        return any(p.name.startswith("appstatus_") and p.name.endswith(".inprogress") for p in path.iterdir())
+    return path.name.endswith(".inprogress")
 
 
 def _rolling_files(directory: Path) -> list[Path]:

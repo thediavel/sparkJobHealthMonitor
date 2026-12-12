@@ -81,10 +81,50 @@ See `examples/sample_report_rules.md` for an example rule-based report.
 
 ## Event log support
 
-Plain, `.gz` and `.zstd` single-file logs, and rolling logs (`eventlog_v2_<appId>/events_N_*`).
-`.inprogress` logs are skipped until the app finishes. Spark's `lz4`/`snappy` codecs aren't read
-yet; set `spark.eventLog.compress=false` or `spark.eventLog.compression.codec=zstd` for monitored
-jobs. Runs are grouped by Spark app name (`spark.app.name`), so keep it stable across runs.
+Plain, `.gz` and `.zstd` logs, as single files or **split across several files**. Spark's lz4 and
+snappy codecs aren't read yet; set `spark.eventLog.compress=false` or
+`spark.eventLog.compression.codec=zstd` for monitored jobs. Runs are grouped by Spark app name
+(`spark.app.name`), so keep it stable across runs.
+
+### Runs split across multiple files
+
+With `spark.eventLog.rolling.enabled=true` (and `spark.eventLog.rolling.maxFileSize`), Spark writes
+each run as a folder of numbered parts. The monitor treats the whole folder as one run: it reads the
+`events_<n>_*` parts in numeric order (so `events_10` comes after `events_9`) and stitches them
+into a single event stream before computing metrics. Parts can be plain, `.gz` or `.zstd`, and
+compacted parts (`*.compact`) are read too.
+
+`examples/eventlogs` has both kinds (regenerate with `python examples/generate_sample_logs.py`):
+
+```
+examples/eventlogs/
+├── application_1765000000000_0001              run 1: single plain file
+├── application_1765000000000_0002.gz           run 2: single compressed file
+├── eventlog_v2_application_1765000000000_0003/ run 3: one run split into 3 files
+│   ├── events_1_application_1765000000000_0003
+│   ├── events_2_application_1765000000000_0003
+│   ├── events_3_application_1765000000000_0003
+│   └── appstatus_application_1765000000000_0003            <- run finished
+├── application_1765000000000_0004              run 4: single file (the regressed run)
+└── eventlog_v2_application_1765000000000_0005/ run 5: still running
+    ├── events_1_application_1765000000000_0005
+    ├── events_2_application_1765000000000_0005
+    └── appstatus_application_1765000000000_0005.inprogress <- skipped for now
+```
+
+```console
+$ sparkhealth run examples/eventlogs --no-llm
+INFO ingested application_1765000000000_0001 (daily_sales_etl), duration 105.8s, 1060 tasks
+INFO ingested application_1765000000000_0002 (daily_sales_etl), duration 109.8s, 1060 tasks
+INFO ingested application_1765000000000_0004 (daily_sales_etl), duration 703.6s, 360 tasks
+INFO ingested application_1765000000000_0003 (daily_sales_etl), duration 112.8s, 1060 tasks
+INFO skip .../eventlog_v2_application_1765000000000_0005: the run is still writing its event log
+```
+
+Run 3's three parts produce exactly the same metrics as the same events in one file. A run that is
+still being written (a single file ending in `.inprogress`, or a folder whose `appstatus_*` marker
+ends in `.inprogress`) is skipped; the next `run` or `watch` pass picks it up once Spark marks it
+finished. Logs you split yourself outside this layout aren't merged: each file is read as its own run.
 
 ## Customising rules
 
