@@ -36,4 +36,4 @@ def test_higher_is_better_direction(rules):
 
 def test_ingest_is_idempotent(store, logs_dir, tmp_path):
     from sparkhealth.cli import ingest
-    assert ingest(store, [str(logs_dir)], tmp_path / "m.jsonl") == []
+    assert ingest(store, [str(logs_dir)]) == []

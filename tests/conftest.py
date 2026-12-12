@@ -35,7 +35,7 @@ def logs_dir(tmp_path, gen):
 @pytest.fixture()
 def store(tmp_path, logs_dir):
     s = RunStore(tmp_path / "h.db")
-    ingest(s, [str(logs_dir)], tmp_path / "metrics.jsonl")
+    ingest(s, [str(logs_dir)])
     yield s
     s.close()
 

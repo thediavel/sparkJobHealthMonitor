@@ -103,11 +103,11 @@ def test_in_progress_rolling_run_is_skipped_until_finished(tmp_path, logs_dir):
     running = logs_dir / "eventlog_v2_application_1765000000000_0005"
     assert is_in_progress(running)
     store = RunStore(tmp_path / "h.db")
-    ids = ingest(store, [str(logs_dir)], tmp_path / "m.jsonl")
+    ids = ingest(store, [str(logs_dir)])
     assert "application_1765000000000_0005" not in ids and len(ids) == 4
 
     # The run finishes: Spark renames the status marker (here we skip writing the remaining events).
     marker = running / "appstatus_application_1765000000000_0005.inprogress"
     marker.rename(running / "appstatus_application_1765000000000_0005")
-    assert ingest(store, [str(logs_dir)], tmp_path / "m.jsonl") == ["application_1765000000000_0005"]
+    assert ingest(store, [str(logs_dir)]) == ["application_1765000000000_0005"]
     store.close()

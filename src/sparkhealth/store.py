@@ -31,6 +31,10 @@ CREATE TABLE IF NOT EXISTS stages (
     data_json  TEXT NOT NULL,
     PRIMARY KEY (app_id, stage_id, attempt_id)
 );
+CREATE TABLE IF NOT EXISTS metrics_logged (
+    app_id    TEXT PRIMARY KEY,
+    logged_at REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS reports (
     app_id     TEXT NOT NULL,
     created_at REAL NOT NULL,
@@ -95,6 +99,12 @@ class RunStore:
     def save_report(self, app_id: str, mode: str, report_md: str) -> None:
         with self._lock, self.conn:
             self.conn.execute("INSERT INTO reports VALUES (?,?,?,?)", (app_id, time.time(), mode, report_md))
+
+    def mark_metrics_logged(self, app_id: str) -> bool:
+        """Record that a run's metrics line was written. False if it already was."""
+        with self._lock, self.conn:
+            cur = self.conn.execute("INSERT OR IGNORE INTO metrics_logged VALUES (?,?)", (app_id, time.time()))
+            return cur.rowcount == 1
 
     # ---- reads ----------------------------------------------------------
     def get_summary(self, app_id: str) -> dict[str, Any] | None:

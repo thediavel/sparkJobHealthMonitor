@@ -9,21 +9,28 @@ import sys
 import time
 from pathlib import Path
 
-from .analysis import load_rules
+from .analysis import analyze_run, load_rules
 from .parser import UnsupportedCodecError, find_event_logs, is_in_progress, parse_event_log
 from .store import RunStore
 
 log = logging.getLogger("sparkhealth")
 
 
-def log_metrics(path: Path, summary: dict, health: str | None = None) -> None:
-    """Append one JSON line of key metrics per run (easy to ship to any log/metrics stack)."""
+def log_metrics_once(store: RunStore, path: Path, summary: dict, health: str) -> bool:
+    """Append exactly one JSON line of key metrics per run, including its health status.
+
+    Re-analysing a run (``analyze``) or re-running ``ingest``/``run`` never writes a second
+    line, so shipping the file to Datadog/ELK/Prometheus doesn't double-count runs.
+    """
+    if not store.mark_metrics_logged(summary["app_id"]):
+        return False
     record = {"event": "spark_run_metrics", "logged_at": time.time(), "health": health, **summary}
     with path.open("a") as fh:
         fh.write(json.dumps(record) + "\n")
+    return True
 
 
-def ingest(store: RunStore, paths: list[str], metrics_log: Path) -> list[str]:
+def ingest(store: RunStore, paths: list[str]) -> list[str]:
     """Parse and store every new event log under ``paths``. Returns new app IDs."""
     new_ids: list[str] = []
     for root in paths:
@@ -44,7 +51,6 @@ def ingest(store: RunStore, paths: list[str], metrics_log: Path) -> list[str]:
             if store.has_run(run.app_id):
                 continue
             store.save_run(run)
-            log_metrics(metrics_log, run.summary())
             log.info("ingested %s (%s), duration %.1fs, %d tasks", run.app_id, run.app_name,
                      run.duration_ms / 1000, run.tasks_total)
             new_ids.append(run.app_id)
@@ -59,7 +65,7 @@ def analyze(store: RunStore, app_id: str, args) -> str:
         store, app_id, rules, use_llm=not args.no_llm, model=args.model, effort=args.effort
     )
     store.save_report(app_id, mode, report)
-    log_metrics(Path(args.metrics_log), analysis.summary, analysis.health)
+    log_metrics_once(store, Path(args.metrics_log), analysis.summary, analysis.health)
 
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -70,7 +76,12 @@ def analyze(store: RunStore, app_id: str, args) -> str:
 
 
 def cmd_ingest(store, args):
-    ids = ingest(store, args.paths, Path(args.metrics_log))
+    ids = ingest(store, args.paths)
+    # No report here, but still log each new run once, with its rule-based health.
+    rules = load_rules(args.rules)
+    for app_id in ids:
+        analysis = analyze_run(store, app_id, rules)
+        log_metrics_once(store, Path(args.metrics_log), analysis.summary, analysis.health)
     print(f"Ingested {len(ids)} new run(s).")
 
 
@@ -87,7 +98,7 @@ def cmd_analyze(store, args):
 
 def cmd_run(store, args):
     """Ingest new logs, then analyse each new run (oldest first so baselines build up)."""
-    ids = ingest(store, args.paths, Path(args.metrics_log))
+    ids = ingest(store, args.paths)
     if not ids:
         print("No new runs.")
     ids.sort(key=lambda i: store.get_summary(i)["start_time_ms"])
@@ -130,6 +141,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = sub.add_parser("ingest", help="Parse event logs into the history store")
     sp.add_argument("paths", nargs="+", help="Event log files or directories (spark.eventLog.dir)")
+    sp.add_argument("--rules", help="Rules YAML used for the health status in the metrics log")
     sp.set_defaults(func=cmd_ingest)
 
     sp = sub.add_parser("analyze", help="Analyse one stored run")

@@ -61,7 +61,7 @@ ant auth login                # or: export ANTHROPIC_API_KEY=...
 ```bash
 # Try it on the bundled sample logs (run 4 regresses after shuffle partitions went 400 -> 50)
 sparkhealth run examples/eventlogs --no-llm
-sparkhealth run examples/eventlogs          # same, with the Claude agent (fresh --db to re-run)
+sparkhealth --db fresh.db run examples/eventlogs   # same, with the Claude agent, in a new history file
 
 # Real usage: point it at spark.eventLog.dir (local, or a mounted/synced S3/HDFS/DBFS path)
 sparkhealth run /mnt/spark-events                    # ingest new logs + analyse each new run (cron/Airflow)
@@ -73,9 +73,15 @@ sparkhealth analyze application_123_0004 --rules my_rules.yaml --effort xhigh
 
 Outputs:
 - `reports/<app>__<app_id>.md`: the health report (also stored in the `reports` table).
-- `metrics.jsonl`: one JSON line per run with all key metrics and the health status,
-  ready to ship to Datadog/ELK/Prometheus pipelines.
-- `sparkhealth.db`: SQLite run/stage history (`--db` to move it).
+- `metrics.jsonl`: exactly one JSON line per run with all key metrics and its health status
+  (`HEALTHY`/`WARNING`/`CRITICAL`), written once when the run is first analysed (or ingested with
+  `ingest`). Re-running `run` or re-analysing a run never adds a second line, so it is safe to ship
+  to Datadog/ELK/Prometheus pipelines without double-counting.
+- `sparkhealth.db`: SQLite run/stage history.
+
+`--db`, `--metrics-log` and `-v` are global options, so they go **before** the subcommand:
+`sparkhealth --db fresh.db --metrics-log fresh.jsonl run examples/eventlogs`. Analysis options
+(`--no-llm`, `--rules`, `--model`, `--effort`, `--out-dir`) go after it.
 
 See `examples/sample_report_rules.md` for an example rule-based report.
 
